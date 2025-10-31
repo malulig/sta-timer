@@ -1,170 +1,144 @@
-import React, { useEffect, useRef, useState } from "react";
+import AntDesign from "@expo/vector-icons/AntDesign";
+import { LinearGradient } from "expo-linear-gradient";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-
+import { TimerPickerModal, type TimerPickerModalRef } from "react-native-timer-picker";
 type Props = {
   valueSeconds: number;
   onChange: (nextSeconds: number) => void;
-  min?: number;
-  max?: number;
-  step?: number;
+  min?: number; // секунды
+  max?: number; // секунды
+  step?: number; // секунды
   label?: string;
 };
 
-function useStepper(onStep: (delta: number) => void) {
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const speedRef = useRef(1);
-
-  const start = (dir: 1 | -1) => {
-    onStep(dir);
-    speedRef.current = 1;
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(() => {
-      const d = dir * Math.min(10, speedRef.current);
-      onStep(d);
-      speedRef.current += 1;
-    }, 120);
-  };
-
-  const stop = () => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = null;
-    speedRef.current = 1;
-  };
-
-  useEffect(() => stop, []);
-  return { start, stop };
+function clamp(v: number, lo: number, hi: number) {
+  return Math.max(lo, Math.min(hi, v));
+}
+function roundToStep(v: number, step: number) {
+  if (step <= 1) return v;
+  return Math.round(v / step) * step;
+}
+function toHMS(total: number) {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.max(0, total % 60);
+  return { h, m, s };
+}
+function pad2(n: number) {
+  return String(n).padStart(2, "0");
 }
 
-export default function TimeWheel({
-  valueSeconds,
-  onChange,
-  min = 0,
-  max = 59 * 60 + 59,
-  step = 1,
-  label = "Сессия всего",
-}: Props) {
-  const [editing, setEditing] = useState<boolean>(false); // по умолчанию ВЫКЛЮЧЕН
+export default function TimeWheel({ valueSeconds, onChange, min = 0, max = 59 * 60 + 59, step = 1 }: Props) {
+  const [visible, setVisible] = useState(false);
+  const modalRef = useRef<TimerPickerModalRef>(null);
 
-  const clamp = (v: number) => Math.max(min, Math.min(max, v));
-  const mm = Math.floor(valueSeconds / 60);
-  const ss = valueSeconds % 60;
+  const text = useMemo(() => {
+    const { h, m, s } = toHMS(valueSeconds);
+    return h > 0 ? `${pad2(h)}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+  }, [valueSeconds]);
 
-  const change = (delta: number) => onChange(clamp(valueSeconds + delta * step));
+  useEffect(() => {
+    if (!visible) return;
+    const { h, m, s } = toHMS(valueSeconds);
+    const id = setTimeout(() => {
+      modalRef.current?.setValue?.({ hours: h, minutes: m, seconds: s }, { animated: false });
+    }, 0);
+    return () => clearTimeout(id);
+  }, [visible, valueSeconds]);
 
-  const { start: startMinusM, stop: stopMinusM } = useStepper((d) => change(-60 * d));
-  const { start: startPlusM, stop: stopPlusM } = useStepper((d) => change(60 * d));
-  const { start: startMinusS, stop: stopMinusS } = useStepper((d) => change(-1 * d));
-  const { start: startPlusS, stop: stopPlusS } = useStepper((d) => change(1 * d));
-
-  const stopAllHolds = () => {
-    stopMinusM();
-    stopPlusM();
-    stopMinusS();
-    stopPlusS();
-  };
-
-  const toggleEditing = () => {
-    setEditing((prev) => {
-      const next = !prev;
-      if (!next) stopAllHolds();
-      return next;
-    });
+  const handleConfirm = (picked: { hours?: number; minutes?: number; seconds?: number }) => {
+    const h = picked.hours ?? 0;
+    const m = picked.minutes ?? 0;
+    const s = picked.seconds ?? 0;
+    let total = h * 3600 + m * 60 + s;
+    total = clamp(roundToStep(total, step), min, max);
+    onChange(total);
+    setVisible(false);
   };
 
   return (
-    <View style={styles.row}>
-      <View style={[styles.dot, { backgroundColor: "#111827" }]} />
-      <Text style={styles.label}>{label}</Text>
+    <View style={styles.root}>
+      {/* Кнопка открытия модалки */}
+      <Pressable onPress={() => setVisible(true)} style={styles.valueBtn} android_ripple={{ color: "#e5e7eb" }}>
+        <AntDesign
+          name="edit"
+          size={12}
+          color="#707070"
+          style={{ justifyContent: "flex-end", alignSelf: "flex-end" }}
+        />
+        <Text style={styles.valueText}>{text}</Text>
+      </Pressable>
 
-      <View style={styles.wheelGroup}>
-        {editing && (
-          <Pressable
-            style={styles.step}
-            onPress={() => change(-60)}
-            onPressIn={() => startMinusM(-1)}
-            onPressOut={stopMinusM}
-          >
-            <Text style={styles.stepText}>−</Text>
-          </Pressable>
-        )}
-
-        <Pressable onPress={toggleEditing} hitSlop={12}>
-          <Text style={[styles.value, editing && styles.valueActive]}>{String(mm).padStart(2, "0")}</Text>
-        </Pressable>
-
-        {editing && (
-          <Pressable
-            style={styles.step}
-            onPress={() => change(60)}
-            onPressIn={() => startPlusM(1)}
-            onPressOut={stopPlusM}
-          >
-            <Text style={styles.stepText}>+</Text>
-          </Pressable>
-        )}
-      </View>
-
-      <Text style={styles.colon}>:</Text>
-
-      <View style={styles.wheelGroup}>
-        {editing && (
-          <Pressable
-            style={styles.step}
-            onPress={() => change(-1)}
-            onPressIn={() => startMinusS(-1)}
-            onPressOut={stopMinusS}
-          >
-            <Text style={styles.stepText}>−</Text>
-          </Pressable>
-        )}
-
-        <Pressable onPress={toggleEditing} hitSlop={12}>
-          <Text style={[styles.value, editing && styles.valueActive]}>{String(ss).padStart(2, "0")}</Text>
-        </Pressable>
-
-        {editing && (
-          <Pressable
-            style={styles.step}
-            onPress={() => change(1)}
-            onPressIn={() => startPlusS(1)}
-            onPressOut={stopPlusS}
-          >
-            <Text style={styles.stepText}>+</Text>
-          </Pressable>
-        )}
-      </View>
+      <TimerPickerModal
+        ref={modalRef}
+        visible={visible}
+        setIsVisible={setVisible}
+        onConfirm={handleConfirm}
+        onCancel={() => setVisible(false)}
+        closeOnOverlayPress
+        modalTitle="Выбор времени"
+        LinearGradient={LinearGradient}
+        confirmButtonText="Выбрать"
+        cancelButtonText="Отмена"
+        styles={{
+          theme: "light",
+          confirmButton: {
+            backgroundColor: "#0ea5e9",
+            color: "#ffffff",
+            borderRadius: 12,
+            borderColor: "#0ea5e9",
+            fontWeight: "800",
+          },
+          cancelButton: {
+            backgroundColor: "#f7c673ff",
+            color: "#ffffff",
+            borderColor: "#f7c673ff",
+            fontWeight: "800",
+          },
+          modalTitle: { fontWeight: "600", color: "#111827" },
+          text: { color: "#1044b3" },
+        }}
+        hideHours={max < 3600}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: 5, width: "100%" },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  label: { width: 140, fontSize: 16 },
-  wheelGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
-  step: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
-    backgroundColor: "#f3f4f6",
+  root: {
+    width: "100%",
+    display: "flex",
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 8,
   },
-  stepText: { fontSize: 18, fontWeight: "700", color: "#111827" },
-  value: {
-    minWidth: 54,
-    textAlign: "center",
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#1044b3ff",
+  labelRow: {
+    display: "flex",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  valueBtn: {
+    alignSelf: "flex-start",
+    borderRadius: 10,
     backgroundColor: "#e0e7ff",
-    paddingVertical: 10,
-    paddingHorizontal: 2,
-    marginHorizontal: 2,
-    borderRadius: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 5,
+    paddingLeft: 26,
+    paddingBottom: 20,
+    width: 120,
   },
-  valueActive: {
-    backgroundColor: "#dbeafe",
+  valueText: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#1044b3",
   },
-  colon: { fontSize: 18, fontWeight: "700" },
+  hint: {
+    fontSize: 12,
+    color: "#6b7280",
+    marginTop: 2,
+    textAlign: "right",
+  },
 });
